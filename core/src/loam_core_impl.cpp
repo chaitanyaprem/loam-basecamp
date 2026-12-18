@@ -69,10 +69,10 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
     }
     if (useDelivery) {
         DB::Ops ops;
-        // createNode picks the node config at the moment the node is made (see m_rlnCfg below): RLN on
-        // when rln_module already holds an active membership in the logos.test relay registry, RLN off
-        // otherwise. A v0.4 node can't be made again with another config, so a membership that arrives
-        // later takes effect at the next Basecamp start (metrics' "rln" says so).
+        // createNode on logos.test always makes the node with RLN on (0.10.0: RLN is enforced). With no
+        // active membership yet, rln_module is asked to claim one, and sends wait for it: a node without
+        // proofs lost its peers and dropped messages next to RLN nodes, so "off" is no longer offered
+        // except for an explicit rln:false (a private network).
         ops.createNode = [this](const std::string& cfg, DB::Cb cb) {
             // Through the raw client with a long timeout, not the generated createNodeAsync: that waits the
             // protocol default, and making a node with RLN on (the plugin loads the membership and the tree)
@@ -93,17 +93,14 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
                     const bool active = hasActiveMembership(r);
                     {
                         std::lock_guard<std::recursive_mutex> lk(m_mtx);
-                        m_rlnMode = active ? "on" : "off: no active RLN membership yet (sending without proofs; the network does not require them yet)";
-                    }
-                    std::fprintf(stderr, "loam_core: RLN %s\n", active ? "on (active membership)" : "off (no active membership in the logos.test registry)");
-                    {
-                        std::lock_guard<std::recursive_mutex> lk(m_mtx);
-                        m_rlnNodeOn = active;
-                        m_rlnInfo["nodeRln"] = active;
+                        m_rlnMode = active ? "on" : "on: waiting for an RLN membership (sends wait until rln_module has one)";
+                        m_rlnNodeOn = true;
+                        m_rlnInfo["nodeRln"] = true;
                         m_rlnInfo["membership"] = active ? "active" : "none";
                     }
-                    create(active ? rlnCfg : cfg);
-                    if (!active) rlnClaim();   // takes effect at the next start (a v0.4 node can't be made again)
+                    std::fprintf(stderr, "loam_core: RLN on (%s)\n", active ? "active membership" : "no membership yet, claiming one");
+                    create(rlnCfg);
+                    if (!active) rlnClaim();
                 }, 8000);
         };
         ops.start = [this](DB::Cb cb) {
@@ -207,9 +204,8 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
         // useChannels: SDS Reliable Channels allowed for topics an app asked for (see channelFor).
         if (j.contains("useChannels") && j["useChannels"].is_boolean()) cfg.useChannels = j["useChannels"].get<bool>();
         // useBle is ignored since 0.7.5 (no ble_mesh bearer); it is still stripped so old configs stay valid.
-        // RLN: "rln": false = always off (a private network); otherwise ON only when rln_module already
-        // has an active membership (picked in ops.createNode), so a node without one still connects and
-        // sends while the network doesn't enforce proofs. Mix is off unless the app asks for it: the
+        // RLN: "rln": false = always off (a private network); otherwise ON (enforced since 0.10.0, see
+        // ops.createNode). Mix is off unless the app asks for it: the
         // logos.test preset turns it on and its RLN plugin needs the LEZ chain to START the node at all,
         // and sends don't use Mix at the default anonymityLevel.
         const bool rlnOff = j.contains("rln") && j["rln"].is_boolean() && !j["rln"].get<bool>();
