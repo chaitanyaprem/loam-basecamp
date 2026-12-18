@@ -110,6 +110,21 @@ inline bool isRetiredEntryNode(const std::string &addr) {
     return false;
 }
 
+// The logos.test fleet's entry nodes (keys rotated 2026-11-27), plus our own VPS node (pin-hub, fixed
+// key and port, no per-IP connection limit). The fleet keeps at most 5 connections per IP, so a home or
+// office with several nodes behind one address pushes them off each other; the VPS node takes them all.
+inline const std::vector<std::string> &defaultEntryNodes() {
+    static const std::vector<std::string> v = {
+            "/dns4/node-01.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmN2cCRGr3UWnuvrguHWGPbey2KjCwiCRHE1ELYiPob9uH",
+            "/dns4/node-02.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmPafWwkUdmfNmm9agyNaKhHPkwLKRJx2WzP4YxCtZpsGT",
+            "/dns4/node-01.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmF2zynDrd5N4C3feScpojZy7B7guRcqtVhvynTrmUWqcG",
+            "/dns4/node-02.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmNaXL7SXLyAyqAPxpBDayVnD9R9S5AyMZUhoK6C2L5uEc",
+            "/dns4/node-01.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmLMrXFsmuf8vB9hffn9DuKmjeY1uTsCjZwDrVyBtcBB45",
+            "/dns4/node-02.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmUZVardTBhqmmTK6wHUAm3SB66mEv5SdfoKwf2X77wTk9",
+        "/ip4/128.140.55.128/tcp/60300/p2p/16Uiu2HAmUjmJyPoUW8ijGCyLAfjgL4ddJTXZgBUyvsx6v4nsJJTe"};
+    return v;
+}
+
 template <class J>
 J nodeConfig(J app, bool rln = true, const std::string &defaultMode = "Core") {
     J j = app.is_object() ? app : J::object();
@@ -137,6 +152,12 @@ J nodeConfig(J app, bool rln = true, const std::string &defaultMode = "Core") {
     if (!j.contains("discv5UdpPort")) j["discv5UdpPort"] = 0;
     const bool logosTest = !j.contains("preset") ||
         (j["preset"].is_string() && j["preset"].template get<std::string>() == "logos.test");
+    if (logosTest && !j.contains("entryNodes")) {
+        // Given explicitly, entryNodes REPLACE the preset's, so list the fleet's along with ours.
+        J e = J::array();
+        for (const auto &a : defaultEntryNodes()) e.push_back(a);
+        j["entryNodes"] = e;
+    }
     if (logosTest && rln) {
         j["preset"] = "logos.test";
     } else if (logosTest) {
@@ -148,13 +169,7 @@ J nodeConfig(J app, bool rln = true, const std::string &defaultMode = "Core") {
         if (!j.contains("discv5Discovery")) j["discv5Discovery"] = true;
         if (!j.contains("enableKadDiscovery")) j["enableKadDiscovery"] = true;
         if (!j.contains("reliabilityEnabled")) j["reliabilityEnabled"] = true;
-        if (!j.contains("entryNodes")) j["entryNodes"] = J::array({
-            "/dns4/node-01.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmN2cCRGr3UWnuvrguHWGPbey2KjCwiCRHE1ELYiPob9uH",
-            "/dns4/node-02.do-ams3.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmPafWwkUdmfNmm9agyNaKhHPkwLKRJx2WzP4YxCtZpsGT",
-            "/dns4/node-01.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmF2zynDrd5N4C3feScpojZy7B7guRcqtVhvynTrmUWqcG",
-            "/dns4/node-02.gc-us-central1-a.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmNaXL7SXLyAyqAPxpBDayVnD9R9S5AyMZUhoK6C2L5uEc",
-            "/dns4/node-01.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmLMrXFsmuf8vB9hffn9DuKmjeY1uTsCjZwDrVyBtcBB45",
-            "/dns4/node-02.ac-cn-hongkong-c.logos.test.status.im/tcp/30303/p2p/16Uiu2HAmUZVardTBhqmmTK6wHUAm3SB66mEv5SdfoKwf2X77wTk9"});
+
     }
     return j;
 }

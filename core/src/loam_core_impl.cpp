@@ -1,6 +1,7 @@
 // loam_core_impl.cpp — the facade wiring. Builds the delivery bearer's Ops from
 // modules().delivery_module.* (where the generated type is complete), funnels receives
 // through the MultiBearer dedup into the `received` event, and polls delivery metrics.
+#include <cstdlib>
 #include <cctype>
 #include <chrono>
 #include "loam_core_impl.h"
@@ -210,6 +211,17 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
         // and sends don't use Mix at the default anonymityLevel.
         const bool rlnOff = j.contains("rln") && j["rln"].is_boolean() && !j["rln"].get<bool>();
         for (const char* k : {"hubMode", "useChannels", "useBle", "rln", "useDelivery", "useMesh"}) j.erase(k);  // not node keys
+        // LOAM_EXTRA_ENTRY_NODES: comma-separated multiaddrs dialled besides the default entry nodes,
+        // e.g. another Basecamp on the same LAN, so nodes behind one IP reach each other directly.
+        if (const char* extra = std::getenv("LOAM_EXTRA_ENTRY_NODES"); extra && *extra) {
+            if (!j.contains("entryNodes")) {
+                j["entryNodes"] = LogosMap::array();
+                for (const auto& a : loam::delivery::defaultEntryNodes()) j["entryNodes"].push_back(a);
+            }
+            std::stringstream ss(extra);
+            for (std::string a; std::getline(ss, a, ',');)
+                if (!a.empty()) j["entryNodes"].push_back(a);
+        }
         cfg.rln = false;
         cfg.nodeConfigJson = loam::delivery::nodeConfig<LogosMap>(j, false, m_mode).dump();
         m_rlnCfg.clear();
