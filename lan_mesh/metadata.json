@@ -1,0 +1,24 @@
+{
+  "name": "lan_mesh",
+  "display_name": "LAN Mesh",
+  "version": "0.1.0",
+  "type": "core",
+  "interface": "universal",
+  "category": "system",
+  "description": "Loam bearer over the local network: sealed frames between your own devices on the same Wi-Fi or wired LAN (UDP multicast discovery + TCP frames). No Logos Delivery node needed.",
+  "main": "lan_mesh_plugin",
+  "dependencies": [],
+  "nix": {
+    "packages": {
+      "build": ["openssl"],
+      "runtime": ["openssl"]
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}

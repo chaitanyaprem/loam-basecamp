@@ -1,6 +1,6 @@
 {
   "name": "loam_core",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "core",
   "interface": "universal",
   "category": "system",
@@ -28,6 +28,7 @@
     "keycard",
     "delivery_module",
     "shrooms_mesh",
+    "lan_mesh",
     "rln_module",
     "membership_allocation_client_module"
   ]

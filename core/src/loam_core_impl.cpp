@@ -59,13 +59,16 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
     //     at all (delivery_module may be installed and loaded, but nothing is created).
     //   useMesh (default false): shrooms_mesh — frames between your own devices over the Shrooms
     //     mesh. With useDelivery:false it is the only bearer.
+    //   useLan (default false): lan_mesh — frames between your own devices over the local network
+    //     (UDP multicast discovery + TCP). With useDelivery:false it can be the only bearer.
     //   (useBle is gone: the ble_mesh bearer was dropped in 0.7.5, it never worked on desktop.)
-    bool useDelivery = true, useMesh = false;
+    bool useDelivery = true, useMesh = false, useLan = false;
     {
         const LogosMap f = cfgJson.empty() ? LogosMap::object() : LogosMap::parse(cfgJson, nullptr, false);
         auto flag = [&f](const char* k, bool d) { return (f.is_object() && f.contains(k) && f[k].is_boolean()) ? f[k].get<bool>() : d; };
         useDelivery = flag("useDelivery", true);
         useMesh = flag("useMesh", false);
+        useLan = flag("useLan", false);
     }
     if (useDelivery) {
         DB::Ops ops;
@@ -213,7 +216,7 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
         // logos.test preset turns it on and its RLN plugin needs the LEZ chain to START the node at all,
         // and sends don't use Mix at the default anonymityLevel.
         const bool rlnOff = j.contains("rln") && j["rln"].is_boolean() && !j["rln"].get<bool>();
-        for (const char* k : {"hubMode", "useChannels", "useBle", "rln", "useDelivery", "useMesh"}) j.erase(k);  // not node keys
+        for (const char* k : {"hubMode", "useChannels", "useBle", "rln", "useDelivery", "useMesh", "useLan"}) j.erase(k);  // not node keys
         cfg.rln = false;
         cfg.nodeConfigJson = loam::delivery::nodeConfig<LogosMap>(j, false, m_mode).dump();
         m_rlnCfg.clear();
@@ -264,6 +267,26 @@ void LoamCoreImpl::ensureBearers(const std::string& cfgJson) {
         m_bearers.add(std::move(mb));
     }
 
+    // lan_mesh: the local-network module (BleModuleBearer shape) — UDP multicast discovery plus TCP
+    // frames on the same subnet. Ready as soon as it starts; with no delivery bearer it can make us
+    // Connected.
+    if (useLan) {
+        loam::BleModuleBearer::Ops lops;
+        lops.start = [this] { modules().lan_mesh.startAsync([](std::string) {}); };
+        lops.flood = [this](const std::string& topic, const std::string& payloadB64) {
+          modules().lan_mesh.floodAsync(topic, payloadB64, [](std::string) {});
+        };
+        lops.onFrame = [this](loam::BleModuleBearer::FrameRecvCb cb) {
+          modules().lan_mesh.onFrameReceived(
+            [cb](const std::string& topic, const std::string& sender, const std::string& payloadB64, int64_t ts) {
+              cb(topic, sender, payloadB64, ts);
+            });
+        };
+        auto lb = std::make_unique<loam::BleModuleBearer>(lops, "lan");
+        m_lan = lb.get();
+        m_bearers.add(std::move(lb));
+    }
+
     m_built = true;
 }
 
@@ -276,7 +299,7 @@ std::string LoamCoreImpl::start(std::string cfgJson) {
     // Re-announce the current state instead, so the late caller gets its signal.
     if (m_started) {
         if (m_stalled) statusChanged(m_status);
-        else if ((m_delivery && m_delivery->ready()) || (!m_delivery && m_mesh && m_mesh->ready())) setStatus("Connected");
+        else if ((m_delivery && m_delivery->ready()) || meshOnlyReady()) setStatus("Connected");
         else statusChanged(m_status);
         return "";
     }
@@ -284,9 +307,9 @@ std::string LoamCoreImpl::start(std::string cfgJson) {
     m_started = true;
     setStatus("Connecting...");
     m_bearers.startAll();
-    // Mesh-only (useDelivery:false): nothing will report a node coming up, so the mesh bearer
+    // Mesh-only (useDelivery:false): nothing will report a node coming up, so a mesh/LAN bearer
     // having started is "Connected" — apps wait for that before they join and send.
-    if (!m_delivery && m_mesh && m_mesh->ready()) setStatus("Connected");
+    if (meshOnlyReady()) setStatus("Connected");
     return "";
 }
 
@@ -679,12 +702,23 @@ std::string LoamCoreImpl::status() {
     return m_status;
 }
 
+// No delivery bearer, but a mesh/LAN bearer is up — used as "Connected" in start().
+bool LoamCoreImpl::meshOnlyReady() const {
+    return !m_delivery && ((m_mesh && m_mesh->ready()) || (m_lan && m_lan->ready()));
+}
+
 void LoamCoreImpl::refreshMetrics() {
     if (m_built && m_mesh && m_mesh->ready())
         modules().shrooms_mesh.reachablePeersAsync([this](std::string n) {
             std::lock_guard<std::recursive_mutex> lk(m_mtx);
             char* end = nullptr; const long v = std::strtol(n.c_str(), &end, 10);
             if (m_mesh && end && end != n.c_str()) m_mesh->setPeers(v);
+        });
+    if (m_built && m_lan && m_lan->ready())
+        modules().lan_mesh.reachablePeersAsync([this](std::string n) {
+            std::lock_guard<std::recursive_mutex> lk(m_mtx);
+            char* end = nullptr; const long v = std::strtol(n.c_str(), &end, 10);
+            if (m_lan && end && end != n.c_str()) m_lan->setPeers(v);
         });
     if (!m_built || !m_delivery) return;
     const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(

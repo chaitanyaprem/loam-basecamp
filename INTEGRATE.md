@@ -99,6 +99,7 @@ keys). **`discv5-udp-port` is REQUIRED** or the node sits at **0 peers**. `useCh
 
 - `mode`: `Core` (relay/full) vs `Edge` (light — the battery/mobile switch).
 - `hubMode: true` only for a headless always-on hub (never a normal app).
+- **Bearer selection** (loam-only flags, stripped like `useChannels`/`hubMode`): `useDelivery` (default `true`) plus `useMesh` / `useLan` (default `false`) for the Shrooms-mesh and local-network bearers. With `{"useDelivery":false,"useLan":true}` an app syncs only over the local LAN — no Logos Delivery node on the machine, and no internet needed.
 
 ## Payload & topic conventions
 

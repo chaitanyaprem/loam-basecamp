@@ -141,6 +141,7 @@ private:
     loamid::IdentityStore* idStore();                 // lazy-init the identity service on first use
     void setStatus(const std::string& s);
     void refreshMetrics();         // async getNodeInfo("Metrics") → peer count → metricsChanged
+    bool meshOnlyReady() const;    // no delivery bearer, but the mesh and/or LAN bearer is up
     void startKeycardSign(std::shared_ptr<KcPending> p);   // requestSignAsync → begin polling
     void pollKeycard(std::shared_ptr<KcPending> p);        // checkSignStatusAsync, self-reschedule
     void finalizeKeycard(std::shared_ptr<KcPending> p, const std::string& sigHex);
@@ -151,6 +152,7 @@ private:
     loam::MultiBearer m_bearers;
     loam::IBearer* m_delivery = nullptr;   // the delivery bearer, owned by m_bearers
     loam::IBearer* m_mesh = nullptr;              // the shrooms_mesh bearer (useMesh), owned by m_bearers
+    loam::IBearer* m_lan = nullptr;               // the lan_mesh bearer (useLan), owned by m_bearers
     std::set<std::string> m_channelPrefixes;      // setTopicMode(prefix, "channels"): SDS is opt-in; every other topic is plain relay
     // RAW delivery event subscription. The generated delivery_module.onChannelMessageReceived /
     // onMessageReceived wrappers pre-decode the payload with logos::jsonToBytes, which returns
