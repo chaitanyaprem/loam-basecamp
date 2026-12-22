@@ -15,8 +15,9 @@
     keycard.url = "github:vpavlin/keycard-basecamp/5e89fdf6ad226d3b0710d057b840f19f6d0b80e7";
     # shrooms_mesh: sibling module (a Loam bearer over the Shrooms mesh), optional like keycard.
     shrooms_mesh.url = "github:vpavlin/loam-basecamp/714bf06e92c2d72e3084f63a7210caf3afb6bf6a?dir=shrooms_mesh";
-    # lan_mesh: sibling module (a Loam bearer over the local network), optional like shrooms_mesh; repin after merge.
-    lan_mesh.url = "github:vpavlin/loam-basecamp/REPLACE_WITH_MERGED_REV?dir=lan_mesh";
+    # lan_mesh: sibling module (a Loam bearer over the local network), optional like shrooms_mesh.
+    # Pinned to the contributor's fork for review; repin to vpavlin/loam-basecamp after merge.
+    lan_mesh.url = "github:chaitanyaprem/loam-basecamp/5281d84ab62a59e372582e00c6e82937c30c2999?dir=lan_mesh";
   };
 
   # mkLogosModule (not mkLogosQmlModule): a headless CORE module — no QML view. The
