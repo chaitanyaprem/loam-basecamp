@@ -112,6 +112,10 @@ int main() {
     // 6. sameSubnet
     check(lan_mesh::sameSubnet(ip(192, 168, 1, 10), ip(192, 168, 1, 20), ip(255, 255, 255, 0)), "same /24");
     check(!lan_mesh::sameSubnet(ip(192, 168, 1, 10), ip(192, 168, 2, 20), ip(255, 255, 255, 0)), "different /24");
+    check(lan_mesh::broadcastAddress(ip(192, 168, 68, 82), ip(255, 255, 255, 0)) == ip(192, 168, 68, 255), "broadcast /24");
+    check(lan_mesh::broadcastAddress(ip(10, 1, 2, 3), ip(255, 255, 240, 0)) == ip(10, 1, 15, 255), "broadcast /20");
+    check(lan_mesh::broadcastAddress(ip(10, 1, 2, 3), ip(255, 255, 255, 254)) == 0, "no broadcast on /31");
+    check(lan_mesh::broadcastAddress(ip(10, 1, 2, 3), ip(255, 255, 255, 255)) == 0, "no broadcast on /32");
     check(lan_mesh::sameSubnet(ip(10, 1, 2, 3), ip(10, 1, 9, 9), ip(255, 255, 0, 0)), "same /16");
     check(!lan_mesh::sameSubnet(ip(10, 1, 2, 3), ip(10, 2, 9, 9), ip(255, 255, 0, 0)), "different /16");
 

@@ -8,7 +8,7 @@ Two machines that are on the same subnet find each other with a small UDP multic
 
 ## How it works
 
-- **Discovery.** Each node sends a 28-byte UDP beacon to the multicast group `239.255.76.77:7393` (TTL 1, administratively scoped so routers don't forward it) on every eligible interface, right after start and then every 10 s. The beacon carries only: magic `LOAMLAN`, version, a 16-byte random node id, and the sender's TCP port. No app name, topic, user identity or hostname. The node id is regenerated on every start, so a node is unlinkable across restarts.
+- **Discovery.** Each node sends a 28-byte UDP beacon to the multicast group `239.255.76.77:7393` (TTL 1, administratively scoped so routers don't forward it) on every eligible interface, and to each subnet's broadcast address on port 7393, right after start and then every 10 s. The broadcast copy matters: switches and access points with IGMP snooping but no querier stop forwarding the group after a few minutes. The beacon carries only: magic `LOAMLAN`, version, a 16-byte random node id, and the sender's TCP port. No app name, topic, user identity or hostname. The node id is regenerated on every start, so a node is unlinkable across restarts.
 - **Interfaces.** Up, running, multicast-capable interfaces with a private IPv4 address (RFC 1918 or 169.254/16). VPN/point-to-point links and host-local container/VM bridges (`docker*`, `br-*`, `veth*`, `virbr*`, `podman*`, `vboxnet*`, `vmnet*`, …) are skipped. A peer heard from several addresses (wired + Wi-Fi) keeps its first address until that one goes quiet for 25 s.
 - **Listening.** It listens on **TCP 7394** (or an ephemeral port if 7394 is taken) at this machine's eligible IPv4 addresses only, never on all interfaces. Addresses and multicast groups are re-enumerated every 30 s so a Wi-Fi change is picked up.
 - **Flooding.** A flood goes to every live peer over one outgoing TCP connection per peer; connections are used only for sending, and anything a peer writes back is discarded. A peer that isn't a member of the calendar or room can't open the frame, because it's sealed with that space's key.
@@ -48,5 +48,5 @@ logosctl module unload storage_module        # the host starts one itself; Scala
 
 - **IPv4 only.** IPv6 (including link-local addresses with scope ids) is out of scope in this version.
 - **AP/client isolation** on some Wi-Fi networks blocks multicast and peer-to-peer traffic; devices on such a network won't discover each other.
-- **Firewalls** must allow UDP **7393** (discovery) and TCP **7394** (frames) between the devices.
+- **Firewalls** must allow UDP **7393** (discovery) and TCP **7394** (frames) between the devices. Distros with a default-deny firewall block both: on ufw (e.g. Omarchy) run `sudo ufw allow in on <wifi-if> proto udp to any port 7393` and the same for `proto tcp ... port 7394`.
 - **Test-only override.** With `LAN_MESH_ALLOW_LOOPBACK=1` set in the environment, `127.0.0.0/8` is treated as eligible and the loopback interface may be used. This exists so two processes on one host can find each other in tests. It is read once at `start()`; never set it in production.

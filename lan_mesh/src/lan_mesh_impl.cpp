@@ -247,11 +247,18 @@ void LanMeshImpl::sendBeacon() {
     const std::string beacon = lan_mesh::encodeBeacon(m_nodeId, m_port);
     if (beacon.empty()) return;
     const QByteArray data = QByteArray::fromStdString(beacon);
+    // Multicast once per interface, plus the subnet broadcast of each address. Switches with IGMP
+    // snooping and no querier on the LAN stop forwarding the group after a few minutes (seen live:
+    // ~260 s on home Wi-Fi), because nothing re-asks hosts for membership; broadcast doesn't depend
+    // on that. A node hearing both copies just refreshes the same peer entry.
     std::set<int> done;
     for (const auto& a : m_addrs) {
-        if (!done.insert(a.ifaceIndex).second) continue;
-        m_udp->setMulticastInterface(QNetworkInterface::interfaceFromIndex(a.ifaceIndex));
-        m_udp->writeDatagram(data, groupAddress(), lan_mesh::kDiscoveryPort);
+        if (done.insert(a.ifaceIndex).second) {
+            m_udp->setMulticastInterface(QNetworkInterface::interfaceFromIndex(a.ifaceIndex));
+            m_udp->writeDatagram(data, groupAddress(), lan_mesh::kDiscoveryPort);
+        }
+        if (const uint32_t bcast = lan_mesh::broadcastAddress(a.ip, a.netmask))
+            m_udp->writeDatagram(data, QHostAddress(bcast), lan_mesh::kDiscoveryPort);
     }
 }
 

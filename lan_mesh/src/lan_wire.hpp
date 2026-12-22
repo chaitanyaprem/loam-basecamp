@@ -151,6 +151,12 @@ inline bool sameSubnet(uint32_t a, uint32_t b, uint32_t netmask) {
     return (a & netmask) == (b & netmask);
 }
 
+// The subnet's directed broadcast address, or 0 when the subnet has none (/31, /32).
+inline uint32_t broadcastAddress(uint32_t ip, uint32_t netmask) {
+    if (netmask >= 0xFFFFFFFEu) return 0;
+    return (ip & netmask) | ~netmask;
+}
+
 // ── peer table ────────────────────────────────────────────────────────────────
 // Keyed by the node id in hex. Two caps keep one host from filling it with fake ids: 64 peers in
 // total, and at most 4 node ids per source IP.
