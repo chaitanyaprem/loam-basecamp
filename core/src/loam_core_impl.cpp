@@ -719,6 +719,9 @@ void LoamCoreImpl::refreshMetrics() {
             std::lock_guard<std::recursive_mutex> lk(m_mtx);
             char* end = nullptr; const long v = std::strtol(n.c_str(), &end, 10);
             if (m_lan && end && end != n.c_str()) m_lan->setPeers(v);
+            // No peers may mean lan_mesh was reloaded and sits stopped (the bearer
+            // only start()s it once). start() is a no-op on a running module.
+            if (m_lan && v <= 0) modules().lan_mesh.startAsync([](std::string) {});
         });
     if (!m_built || !m_delivery) return;
     const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
