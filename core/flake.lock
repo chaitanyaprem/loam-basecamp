@@ -1606,18 +1606,18 @@
       },
       "locked": {
         "dir": "lan_mesh",
-        "lastModified": 1797937943,
-        "narHash": "sha256-NPSLfEgr7rlmFgj3b1Bbplt65HuiobcDQWbguht9vu0=",
+        "lastModified": 1797944254,
+        "narHash": "sha256-BP8d8K69Ju5Oq65UEXL2sD1sTfy4lccEy1K0igRFOE8=",
         "owner": "chaitanyaprem",
         "repo": "loam-basecamp",
-        "rev": "5281d84ab62a59e372582e00c6e82937c30c2999",
+        "rev": "c422cc819585f8ed0504571225e7cd9b6ff13229",
         "type": "github"
       },
       "original": {
         "dir": "lan_mesh",
         "owner": "chaitanyaprem",
         "repo": "loam-basecamp",
-        "rev": "5281d84ab62a59e372582e00c6e82937c30c2999",
+        "rev": "c422cc819585f8ed0504571225e7cd9b6ff13229",
         "type": "github"
       }
     },
