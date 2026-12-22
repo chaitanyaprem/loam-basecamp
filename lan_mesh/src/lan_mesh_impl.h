@@ -72,6 +72,7 @@ private:
     QTcpSocket* sock = nullptr;
     std::shared_ptr<lan_mesh::Reader> reader;
     QTimer* idle = nullptr;
+    long long lastFrameMs = 0;
   };
 
   void rescan();

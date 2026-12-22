@@ -32,7 +32,7 @@ logosctl module unload storage_module        # the host starts one itself; Scala
 
 ## Threat model and limits
 
-- **Anyone on the LAN can connect.** Inbound TCP connections are accepted only from an eligible private address in the same subnet, and are capped at 32 concurrent connections with a 120 s idle timeout, and 24 MB of partial frames buffered across all of them. A peer can see the content topics and the frame sizes in flight; it can never open the sealed contents.
+- **Anyone on the LAN can connect.** Inbound TCP connections are accepted only from an eligible private address in the same subnet, and are capped at 32 concurrent connections (when full, the one longest without a frame is evicted), a partial frame must complete within 120 s, and at most 24 MB of partial frames are buffered across all of them. A quiet peer with nothing to send keeps its connection. A peer can see the content topics and the frame sizes in flight; it can never open the sealed contents.
 - **A beacon can't point us at an arbitrary host.** We always dial the datagram's source IP, never an address a payload claims, and only if that source is private and on our subnet.
 - **Peer-table caps.** At most 64 peers, and at most 4 node ids per source IP, so one host can't fill the table with fake ids.
 - **Discovery rate limit.** At most 50 beacons per second are processed; the excess is counted as dropped.

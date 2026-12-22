@@ -396,21 +396,34 @@ void LanMeshImpl::accept(QTcpServer* srv) {
     while (QTcpSocket* c = srv->nextPendingConnection()) {
         const QHostAddress from = c->peerAddress();
         const uint32_t ip = from.protocol() == QAbstractSocket::IPv4Protocol ? from.toIPv4Address() : 0;
-        if (from.protocol() != QAbstractSocket::IPv4Protocol || !eligiblePeer(ip) || m_in.size() >= 32) {
+        if (from.protocol() != QAbstractSocket::IPv4Protocol || !eligiblePeer(ip)) {
             ++m_dropped;
             c->abort();
             c->deleteLater();
             continue;
+        }
+        // All 32 slots taken: make room by evicting the connection that has gone longest without
+        // a frame. A healthy peer with nothing to say keeps its slot until someone needs it.
+        if (m_in.size() >= 32) {
+            QTcpSocket* oldest = nullptr;
+            long long oldestMs = 0;
+            for (const auto& kv : m_in)
+                if (!oldest || kv.second.lastFrameMs < oldestMs) { oldest = kv.first; oldestMs = kv.second.lastFrameMs; }
+            if (oldest) abortInbound(oldest);
         }
         In in;
         in.sock = c;
         in.reader = std::make_shared<lan_mesh::Reader>();
         in.idle = new QTimer();
         in.idle->setSingleShot(true);
+        in.lastFrameMs = nowMs();
         std::weak_ptr<bool> alive = m_alive;
-        QObject::connect(in.idle, &QTimer::timeout, in.idle, [this, alive, c] {
+        QObject::connect(in.idle, &QTimer::timeout, in.idle, [this, alive, c, reader = in.reader, idle = in.idle] {
             if (alive.expired()) return;
-            abortInbound(c);   // no complete frame for 120 s: free the slot
+            // A partial frame that hasn't completed in 120 s is a stalled (or slow-loris) sender:
+            // free the slot. An idle connection with nothing buffered is a healthy quiet peer.
+            if (reader->buffered() > 0) abortInbound(c);
+            else idle->start(120000);
         });
         QObject::connect(c, &QTcpSocket::readyRead, c, [this, alive, c, reader = in.reader, idle = in.idle] {
             if (alive.expired()) return;
@@ -422,7 +435,11 @@ void LanMeshImpl::accept(QTcpServer* srv) {
                 abortInbound(c);
                 return;
             }
-            if (!frames.empty()) idle->start(120000);   // reset on each frame
+            if (!frames.empty()) {   // reset on each frame
+                idle->start(120000);
+                const auto it = m_in.find(c);
+                if (it != m_in.end()) it->second.lastFrameMs = nowMs();
+            }
             for (const auto& f : frames) received(f);
         });
         QObject::connect(c, &QTcpSocket::disconnected, c, [this, alive, c] {
