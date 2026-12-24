@@ -1,5 +1,5 @@
-// Unit test for src/lan_wire.hpp: frame codec (split reads, garbage), beacon codec, LAN address
-// policy, peer table and the beacon rate limiter. Checks the frame identity against loam_core's.
+// Unit test for src/lan_wire.hpp: frame codec (split reads, garbage), beacon and hello codecs,
+// inbound slot eviction, LAN address policy, peer table and the beacon rate limiter. Checks the frame identity against loam_core's.
 //   bash test/wire-test.sh
 #include "lan_wire.hpp"
 #include "multibearer.hpp"
@@ -171,6 +171,48 @@ int main() {
         check(allowed == 50, "50 beacons allowed in a second");
         check(!lim.allow(0), "the 51st is refused");
         check(lim.allow(1000), "allowed again in the next second");
+    }
+
+    // 9. hello
+    {
+        using HR = lan_mesh::HelloReader;
+        std::string node(16, '\0'); for (int i = 0; i < 16; ++i) node[i] = char(0xF0 + i);
+        const std::string id = lan_mesh::hexBytes(node), h = lan_mesh::encodeHello(node);
+        check(h.size() == 24 && lan_mesh::encodeHello("short").empty(), "hello is 24 bytes");
+        { HR r(id); check(r.feed(h.data(), h.size()) == HR::State::Ok, "matching hello accepted"); }
+        { HR r(id); bool pending = true;
+          for (size_t i = 0; i + 1 < h.size(); ++i) pending = pending && r.feed(&h[i], 1) == HR::State::Pending;
+          check(pending && r.feed(&h.back(), 1) == HR::State::Ok, "byte-by-byte hello accepted only when complete");
+          check(r.feed("junk", 4) == HR::State::Ok, "bytes after the hello are ignored"); }
+        { HR r(id); std::string bad = h; bad.back() ^= 1;
+          check(r.feed(bad.data(), bad.size()) == HR::State::Bad, "another node id rejected");
+          check(r.feed(h.data(), h.size()) == HR::State::Bad, "stays rejected"); }
+        { HR r(id); std::string bad = h; bad[7] = 2; check(r.feed(bad.data(), 8) == HR::State::Bad, "hello version 2 rejected"); }
+        { HR r(id); check(r.feed("S", 1) == HR::State::Bad, "another service's banner rejected at once"); }
+        { HR r; check(r.feed(h.data(), h.size()) == HR::State::Bad, "no expected id rejects"); }
+    }
+
+    // 10. inbound slots
+    {
+        using Slot = lan_mesh::InboundSlot;
+        const size_t none = lan_mesh::kNoSlot;
+        std::vector<Slot> s;
+        check(lan_mesh::slotToEvict(s, 1) == none && lan_mesh::largestSlot(s) == none, "no slots, nothing to pick");
+        s = {{1, 50, 0}, {1, 20, 0}, {2, 10, 0}, {1, 30, 0}};
+        check(lan_mesh::slotToEvict(s, 1) == none, "a fourth connection from one ip fits");
+        s.push_back({1, 40, 0});
+        check(lan_mesh::slotToEvict(s, 1) == 1, "a fifth replaces that ip's own idlest, not an older peer's");
+        check(lan_mesh::slotToEvict(s, 3) == none, "another ip still has room");
+        // 28 quiet peers and one ip with 4 busy connections: the greedy ip makes room.
+        s.clear();
+        for (uint32_t i = 0; i < 28; ++i) s.push_back({100 + i, 0, 0});
+        for (int i = 0; i < 4; ++i) s.push_back({1, 1000 + i, 0});
+        check(lan_mesh::slotToEvict(s, 3) == 28, "full table: the ip holding the most loses its idlest");
+        s.clear();
+        for (uint32_t i = 0; i < 32; ++i) s.push_back({100 + i, i == 7 ? 1 : 5, 0});
+        check(lan_mesh::slotToEvict(s, 3) == 7, "full table, one each: the idlest overall");
+        s = {{1, 0, 10}, {2, 0, 30}, {3, 0, 20}};
+        check(lan_mesh::largestSlot(s) == 1, "largest partial frame picked");
     }
 
     printf(fails ? "LAN wire: %d FAILED\n" : "LAN wire GREEN\n", fails);

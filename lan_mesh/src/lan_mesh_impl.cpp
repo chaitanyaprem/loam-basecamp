@@ -57,6 +57,13 @@ int64_t wallMs() {
 // 32 connections each holding a half-sent 8 MB frame can't pin 256 MB.
 constexpr size_t kMaxInboundBuffered = 3 * lan_mesh::kMaxFrame;
 
+// Bytes queued to one peer before we start dropping frames for it; catch-up repairs the gap. Checked
+// before a write, so a single larger frame still goes out on a short queue.
+constexpr qint64 kMaxOutQueue = 4 * 1024 * 1024;
+
+// An outgoing connection must be up and have sent a valid hello within this long.
+constexpr long long kHelloTimeoutMs = 10000;
+
 const QHostAddress& groupAddress() {
     static const QHostAddress g(QString::fromLatin1("239.255.76.77"));
     return g;
@@ -283,8 +290,8 @@ void LanMeshImpl::readBeacons() {
         const uint32_t sip = src.toIPv4Address();
         bool same = false;
         for (const auto& a : m_addrs) if (lan_mesh::sameSubnet(sip, a.ip, a.netmask)) { same = true; break; }
-        // Always dial the datagram's source ip, never an address the payload claims: a beacon must
-        // not be able to steer us into connecting to an arbitrary host.
+        // Always dial the datagram's source ip, never an address the payload claims. The source can
+        // still be forged, so nothing is sent until the other end proves the node id (readHello).
         if (!same || !lan_mesh::isEligibleLanIPv4(sip, m_allowLoopback)) { ++m_dropped; continue; }
         const long long now = nowMs();
         if (!m_beaconLimiter.allow(now)) { ++m_dropped; continue; }
@@ -326,11 +333,6 @@ void LanMeshImpl::ensureConnections(long long now) {
             o.sock = new QTcpSocket();
             o.ip = p.ip; o.port = p.port; o.lastConnectMs = 0;
             std::weak_ptr<bool> alive = m_alive;
-            QObject::connect(o.sock, &QTcpSocket::connected, o.sock, [this, alive, id] {
-                if (alive.expired()) return;
-                const auto it = m_out.find(id);
-                if (it != m_out.end()) it->second.connected = true;
-            });
             QObject::connect(o.sock, &QTcpSocket::disconnected, o.sock, [this, alive, id] {
                 if (alive.expired()) return;
                 const auto it = m_out.find(id);
@@ -341,13 +343,19 @@ void LanMeshImpl::ensureConnections(long long now) {
                 const auto it = m_out.find(id);
                 if (it != m_out.end()) it->second.connected = false;
             });
-            // We only send on outgoing connections; anything a peer writes back is discarded.
-            QObject::connect(o.sock, &QTcpSocket::readyRead, o.sock, [sock = o.sock] { sock->readAll(); });
+            QObject::connect(o.sock, &QTcpSocket::readyRead, o.sock, [this, alive, id] {
+                if (alive.expired()) return;
+                readHello(id);
+            });
         } else if (o.sock->state() != QAbstractSocket::UnconnectedState) {
-            continue;   // connected or connecting
+            if (o.connected || now - o.lastConnectMs < kHelloTimeoutMs) continue;
+            ++m_dropped;       // no hello: not a lan_mesh node, or a dead address
+            o.sock->abort();   // retried below
         }
         if (now - o.lastConnectMs < 5000) continue;   // reconnect at most once per 5 s per peer
         o.lastConnectMs = now;
+        o.connected = false;
+        o.hello = lan_mesh::HelloReader(id);
         o.sock->connectToHost(QHostAddress(p.ip), p.port);
     }
     for (auto it = m_out.begin(); it != m_out.end();) {
@@ -361,6 +369,20 @@ void LanMeshImpl::ensureConnections(long long now) {
         } else {
             ++it;
         }
+    }
+}
+
+// The only thing a peer writes back is its hello. Anything after a valid one is discarded.
+void LanMeshImpl::readHello(const std::string& id) {
+    const auto it = m_out.find(id);
+    if (it == m_out.end() || !it->second.sock) return;
+    Out& o = it->second;
+    const QByteArray data = o.sock->readAll();
+    if (o.connected) return;
+    switch (o.hello.feed(data.constData(), (size_t)data.size())) {
+    case lan_mesh::HelloReader::State::Ok: o.connected = true; break;
+    case lan_mesh::HelloReader::State::Bad: ++m_dropped; o.sock->abort(); break;
+    case lan_mesh::HelloReader::State::Pending: break;
     }
 }
 
@@ -378,6 +400,15 @@ void LanMeshImpl::dropInbound(QTcpSocket* sock) {
     if (it->second.idle) { it->second.idle->stop(); it->second.idle->deleteLater(); }
     it->second.sock->deleteLater();
     m_in.erase(it);
+}
+
+std::vector<lan_mesh::InboundSlot> LanMeshImpl::inboundSlots(std::vector<QTcpSocket*>& socks) const {
+    std::vector<lan_mesh::InboundSlot> conns;
+    for (const auto& kv : m_in) {
+        conns.push_back({kv.second.ip, kv.second.lastFrameMs, kv.second.reader->buffered()});
+        socks.push_back(kv.first);
+    }
+    return conns;
 }
 
 size_t LanMeshImpl::inboundBuffered() const {
@@ -402,17 +433,14 @@ void LanMeshImpl::accept(QTcpServer* srv) {
             c->deleteLater();
             continue;
         }
-        // All 32 slots taken: make room by evicting the connection that has gone longest without
-        // a frame. A healthy peer with nothing to say keeps its slot until someone needs it.
-        if (m_in.size() >= 32) {
-            QTcpSocket* oldest = nullptr;
-            long long oldestMs = 0;
-            for (const auto& kv : m_in)
-                if (!oldest || kv.second.lastFrameMs < oldestMs) { oldest = kv.first; oldestMs = kv.second.lastFrameMs; }
-            if (oldest) abortInbound(oldest);
-        }
+        // Make room if this ip, or the whole table, is full. A healthy peer with nothing to say
+        // keeps its slot until someone needs it.
+        std::vector<QTcpSocket*> socks;
+        const size_t victim = lan_mesh::slotToEvict(inboundSlots(socks), ip);
+        if (victim != lan_mesh::kNoSlot) abortInbound(socks[victim]);
         In in;
         in.sock = c;
+        in.ip = ip;
         in.reader = std::make_shared<lan_mesh::Reader>();
         in.idle = new QTimer();
         in.idle->setSingleShot(true);
@@ -430,10 +458,17 @@ void LanMeshImpl::accept(QTcpServer* srv) {
             const QByteArray data = c->readAll();
             std::vector<Frame> frames;
             if (!reader->feed(data.constData(), (size_t)data.size(), frames)
-                || reader->buffered() > lan_mesh::kMaxFrame + 4     // belt and braces over the reader's cap
-                || inboundBuffered() > kMaxInboundBuffered) {
+                || reader->buffered() > lan_mesh::kMaxFrame + 4) {   // belt and braces over the reader's cap
                 abortInbound(c);
                 return;
+            }
+            // Over the total cap: drop whoever holds the most, not whoever happened to send last.
+            while (inboundBuffered() > kMaxInboundBuffered) {
+                std::vector<QTcpSocket*> socks;
+                const size_t i = lan_mesh::largestSlot(inboundSlots(socks));
+                QTcpSocket* largest = socks[i];
+                abortInbound(largest);
+                if (largest == c) return;
             }
             if (!frames.empty()) {   // reset on each frame
                 idle->start(120000);
@@ -448,6 +483,7 @@ void LanMeshImpl::accept(QTcpServer* srv) {
         });
         in.idle->start(120000);
         m_in.emplace(c, std::move(in));
+        c->write(QByteArray::fromStdString(lan_mesh::encodeHello(m_nodeId)));   // the dialer waits for this
     }
 }
 
@@ -471,7 +507,7 @@ std::string LanMeshImpl::flood(std::string topic, std::string payloadB64) {
     for (auto& kv : m_out) {
         Out& o = kv.second;
         if (!o.connected || !o.sock) continue;
-        if (o.sock->bytesToWrite() > 16 * 1024 * 1024) { ++m_dropped; continue; }   // a stuck peer: drop, catch-up repairs
+        if (o.sock->bytesToWrite() > kMaxOutQueue) { ++m_dropped; continue; }   // a stuck peer: drop, catch-up repairs
         o.sock->write(frame);
         ++sent;
     }

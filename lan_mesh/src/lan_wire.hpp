@@ -9,6 +9,7 @@
 //   T bytes         topic
 //   L-3-T bytes     payload: the app's sealed bytes, opaque here
 // Byte-identical to shrooms_mesh's codec, so the same frame dedups across bearers.
+// Frames flow only from the dialer to the acceptor. The other direction carries one hello (below).
 #pragma once
 #include <openssl/sha.h>
 
@@ -132,6 +133,90 @@ inline std::optional<Beacon> parseBeacon(const char* data, size_t n) {
     b.nodeId.assign(reinterpret_cast<const char*>(p + 8), 16);
     b.port = port;
     return b;
+}
+
+// ── hello ─────────────────────────────────────────────────────────────────────
+// The accepting side writes this once, right after accept: magic, version, its node id (24 bytes).
+// The dialer sends nothing until it has read a hello carrying the node id from the beacon. A UDP
+// source address is easy to forge on a LAN, so without this a spoofed beacon could make us write
+// frames into any service on the subnet (a printer's raw port, say).
+constexpr char kHelloMagic[7] = {'L', 'O', 'A', 'M', 'H', 'L', 'O'};
+constexpr uint8_t kHelloVersion = 1;
+constexpr size_t kHelloSize = 24;
+
+inline std::string encodeHello(const std::string& nodeId) {
+    if (nodeId.size() != 16) return std::string();
+    std::string out(kHelloMagic, sizeof(kHelloMagic));
+    out.push_back(char(kHelloVersion));
+    out += nodeId;
+    return out;
+}
+
+// Incremental hello check for one outgoing connection, against the peer table's hex node id. Fails
+// on the first wrong byte of the header or a wrong id; once Ok, later bytes are ignored.
+class HelloReader {
+public:
+    enum class State { Pending, Ok, Bad };
+    HelloReader() = default;
+    explicit HelloReader(const std::string& idHex) : m_idHex(idHex) {}
+
+    State feed(const char* data, size_t n) {
+        for (size_t i = 0; i < n && m_state == State::Pending; ++i) {
+            const size_t pos = m_buf.size();
+            if ((pos < sizeof(kHelloMagic) && data[i] != kHelloMagic[pos])
+                || (pos == sizeof(kHelloMagic) && uint8_t(data[i]) != kHelloVersion)) {
+                m_state = State::Bad;
+                break;
+            }
+            m_buf.push_back(data[i]);
+            if (m_buf.size() == kHelloSize)
+                m_state = hexBytes(m_buf.substr(sizeof(kHelloMagic) + 1)) == m_idHex ? State::Ok : State::Bad;
+        }
+        return m_state;
+    }
+    State state() const { return m_state; }
+private:
+    std::string m_idHex, m_buf;
+    State m_state = State::Pending;
+};
+
+// ── inbound slots ─────────────────────────────────────────────────────────────
+constexpr size_t kMaxInbound = 32;
+constexpr size_t kMaxInboundPerIp = 4;   // like PeerTable::kMaxPerIp
+constexpr size_t kNoSlot = size_t(-1);
+
+struct InboundSlot {
+    uint32_t ip = 0;
+    long long lastFrameMs = 0;
+    size_t buffered = 0;   // bytes of a partial frame
+};
+
+// Which connection makes room for a new one from newIp; kNoSlot if there is room already.
+// An ip at its own cap replaces its own idlest connection: refusing the new one instead would lock
+// out a peer that reconnects while its dead connections still hold slots. With all slots taken, the
+// ip holding the most loses its idlest one, so one host can't push out everybody else.
+inline size_t slotToEvict(const std::vector<InboundSlot>& conns, uint32_t newIp) {
+    std::map<uint32_t, size_t> perIp;
+    for (const auto& s : conns) ++perIp[s.ip];
+    const auto mine = perIp.find(newIp);
+    const bool ipFull = mine != perIp.end() && mine->second >= kMaxInboundPerIp;
+    if (!ipFull && conns.size() < kMaxInbound) return kNoSlot;
+    size_t most = 0;
+    for (const auto& kv : perIp) if (kv.second > most) most = kv.second;
+    size_t pick = kNoSlot;
+    for (size_t i = 0; i < conns.size(); ++i) {
+        if (ipFull ? conns[i].ip != newIp : perIp[conns[i].ip] != most) continue;
+        if (pick == kNoSlot || conns[i].lastFrameMs < conns[pick].lastFrameMs) pick = i;
+    }
+    return pick;
+}
+
+// The connection holding the largest partial frame: the one to drop when the total cap is hit.
+inline size_t largestSlot(const std::vector<InboundSlot>& conns) {
+    size_t pick = kNoSlot;
+    for (size_t i = 0; i < conns.size(); ++i)
+        if (pick == kNoSlot || conns[i].buffered > conns[pick].buffered) pick = i;
+    return pick;
 }
 
 // ── address policy ────────────────────────────────────────────────────────────

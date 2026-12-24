@@ -64,7 +64,8 @@ private:
     QTcpSocket* sock = nullptr;
     uint32_t ip = 0;
     uint16_t port = 0;
-    bool connected = false;
+    bool connected = false;       // the peer's hello has been verified; only then do we send
+    lan_mesh::HelloReader hello;
     long long lastConnectMs = 0;
   };
   // One inbound connection, with its own frame reader and idle timer.
@@ -72,6 +73,7 @@ private:
     QTcpSocket* sock = nullptr;
     std::shared_ptr<lan_mesh::Reader> reader;
     QTimer* idle = nullptr;
+    uint32_t ip = 0;
     long long lastFrameMs = 0;
   };
 
@@ -86,6 +88,8 @@ private:
   void dropInbound(QTcpSocket* sock);
   void received(const lan_mesh::Frame& f);
   bool eligiblePeer(uint32_t ip) const;
+  void readHello(const std::string& id);
+  std::vector<lan_mesh::InboundSlot> inboundSlots(std::vector<QTcpSocket*>& socks) const;
   size_t inboundBuffered() const;
 
   bool m_started = false;
